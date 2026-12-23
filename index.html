@@ -1,0 +1,351 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>净译 · 中英词典与图片翻译</title>
+  <meta name="description" content="纯离线中英文词典与图片文字识别翻译应用，无需联网或代理，支持完整释义、音标朗读、词条对照与拍照译图，可添加到手机桌面作为 App 使用。" />
+  <meta name="theme-color" content="#F7F6F2" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#111316" media="(prefers-color-scheme: dark)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="净译" />
+  <meta name="format-detection" content="telephone=no" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" sizes="32x32" href="./icons/favicon-32.png" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('pt-theme');
+        if (saved === 'dark' || saved === 'light') {
+          document.documentElement.setAttribute('data-theme', saved);
+        } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+          document.documentElement.setAttribute('data-theme', 'dark');
+        }
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand">
+        <img src="./icons/icon-192.png" alt="净译" class="brand-mark" width="28" height="28" />
+        <h1 class="brand-title">净译</h1>
+        <span id="offline-status-pill" class="status-pill" aria-live="polite">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="offline-status-text">准备词库</span>
+        </span>
+      </div>
+      <div class="header-actions">
+        <button type="button" id="install-btn" class="icon-btn" title="添加到手机桌面" aria-label="添加到手机桌面">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="6" y="2.5" width="12" height="19" rx="2.5"></rect>
+            <path d="M12 7.5v6"></path>
+            <path d="m9.5 11 2.5 2.5 2.5-2.5"></path>
+            <path d="M10.5 18h3"></path>
+          </svg>
+        </button>
+        <button type="button" id="theme-btn" class="icon-btn" title="切换浅色/深色外观" aria-label="切换浅色或深色外观">
+          <svg class="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8z"></path>
+          </svg>
+          <svg class="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2.5v2M12 19.5v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2.5 12h2M19.5 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Primary Controls: Mode Switch + Language Pair Bar -->
+    <section class="controls-bar" aria-label="翻译模式与语言选择">
+      <div class="mode-switch" role="tablist" aria-label="输入方式">
+        <div class="mode-thumb" aria-hidden="true"></div>
+        <button type="button" role="tab" id="tab-text" class="mode-tab is-active" aria-selected="true" aria-controls="panel-text">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 7V5h16v2"></path>
+            <path d="M12 5v14"></path>
+            <path d="M9 19h6"></path>
+          </svg>
+          <span>文本翻译</span>
+        </button>
+        <button type="button" role="tab" id="tab-image" class="mode-tab" aria-selected="false" aria-controls="panel-image">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+            <circle cx="8.5" cy="9.5" r="1.6"></circle>
+            <path d="m21 15-4.5-4.5L7 20"></path>
+          </svg>
+          <span>图片翻译</span>
+        </button>
+      </div>
+
+      <div class="lang-bar" aria-label="翻译方向">
+        <button type="button" id="lang-from-btn" class="lang-label" aria-label="点击切换翻译方向">英文</button>
+        <button type="button" id="swap-lang-btn" class="swap-btn" title="切换 英 ↔ 中" aria-label="切换翻译方向">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M7 16V4m0 0L3.5 7.5M7 4l3.5 3.5"></path>
+            <path d="M17 8v12m0 0 3.5-3.5M17 20l-3.5-3.5"></path>
+          </svg>
+        </button>
+        <button type="button" id="lang-to-btn" class="lang-label" aria-label="点击切换翻译方向">中文</button>
+      </div>
+    </section>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Text Translation Panel -->
+      <section id="panel-text" class="panel" role="tabpanel" aria-labelledby="tab-text">
+        <div class="surface input-surface">
+          <div class="textarea-wrap">
+            <textarea
+              id="source-input"
+              class="source-textarea"
+              rows="3"
+              maxlength="5000"
+              placeholder="输入单词、短语或句子…"
+              enterkeyhint="search"
+              autocapitalize="off"
+              autocomplete="off"
+              autocorrect="off"
+              spellcheck="false"
+              aria-label="需要翻译的文本"
+            ></textarea>
+            <button type="button" id="clear-input-btn" class="clear-btn hidden" title="清空" aria-label="清空输入">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12"></path>
+              </svg>
+            </button>
+          </div>
+
+          <div id="suggest-list" class="suggest-list hidden" role="listbox" aria-label="词典建议"></div>
+
+          <div class="input-toolbar">
+            <div class="toolbar-left">
+              <button type="button" id="paste-btn" class="tool-btn" title="粘贴剪贴板内容">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="8" y="2.5" width="8" height="4" rx="1"></rect>
+                  <path d="M16 4.5h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2h2"></path>
+                </svg>
+                <span>粘贴</span>
+              </button>
+              <button type="button" id="speak-src-btn" class="tool-btn hidden" title="朗读原文">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M11 5 6 9H3v6h3l5 4V5z"></path>
+                  <path d="M15.5 8.5a5 5 0 0 1 0 7"></path>
+                  <path d="M18.5 5.5a9 9 0 0 1 0 13"></path>
+                </svg>
+                <span>朗读</span>
+              </button>
+              <button type="button" id="quick-img-btn" class="tool-btn" title="切换图片翻译">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                  <circle cx="12" cy="13" r="3"></circle>
+                </svg>
+                <span>译图</span>
+              </button>
+            </div>
+
+            <div class="toolbar-right">
+              <span id="char-count" class="char-count hidden">0</span>
+              <button type="button" id="translate-btn" class="primary-btn">查询</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Text Result Area -->
+        <div id="text-result-container" class="result-area" aria-live="polite">
+          <div id="text-empty-state" class="empty-hint">
+            <p class="empty-title">内置 21 万条本地词库，断网即可查词与对照译句</p>
+            <div class="sample-chips" aria-label="快捷示例">
+              <button type="button" class="sample-chip" data-sample="ephemeral" data-dir="en">ephemeral</button>
+              <button type="button" class="sample-chip" data-sample="break the ice" data-dir="en">break the ice</button>
+              <button type="button" class="sample-chip" data-sample="Good design is as little design as possible." data-dir="en">例句对照</button>
+              <button type="button" class="sample-chip" data-sample="人工智能" data-dir="zh">人工智能</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- Image Translation Panel -->
+      <section id="panel-image" class="panel hidden" role="tabpanel" aria-labelledby="tab-image">
+        <div class="ocr-lang-row">
+          <span class="ocr-lang-label">识别文字类型</span>
+          <div class="ocr-lang-pills" role="radiogroup" aria-label="图片文字语言">
+            <button type="button" class="mini-pill is-active" data-ocr-lang="eng" role="radio" aria-checked="true">英文</button>
+            <button type="button" class="mini-pill" data-ocr-lang="chi_sim+eng" role="radio" aria-checked="false">中英混排</button>
+            <button type="button" class="mini-pill" data-ocr-lang="chi_sim" role="radio" aria-checked="false">中文</button>
+          </div>
+        </div>
+
+        <!-- Hidden file inputs -->
+        <input type="file" id="camera-input" accept="image/*" capture="environment" class="sr-only" />
+        <input type="file" id="file-input" accept="image/*" class="sr-only" />
+
+        <!-- Drop / Upload Zone -->
+        <div id="drop-zone" class="surface drop-zone" tabindex="0" role="button" aria-label="上传或拖入需要翻译的图片">
+          <div class="drop-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 7V6a2 2 0 0 1 2-2h1M20 7V6a2 2 0 0 0-2-2h-1M4 17v1a2 2 0 0 0 2 2h1M20 17v1a2 2 0 0 1-2 2h-1"></path>
+              <path d="M7 10h10M7 14h6"></path>
+            </svg>
+          </div>
+          <p class="drop-title">拍照或选择图片，识别文字并翻译</p>
+          <p class="drop-subtitle">内置离线识别引擎，首次加载后可无网秒开；电脑端支持拖拽或粘贴截图</p>
+          <div class="drop-actions">
+            <button type="button" id="camera-btn" class="primary-btn">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"></path>
+                <circle cx="12" cy="13" r="3"></circle>
+              </svg>
+              <span>拍照识别</span>
+            </button>
+            <button type="button" id="album-btn" class="secondary-btn">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2.5"></rect>
+                <circle cx="8.5" cy="9.5" r="1.5"></circle>
+                <path d="m21 15-4.5-4.5L7 20"></path>
+              </svg>
+              <span>选择图片</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Active Image Workspace -->
+        <div id="ocr-workspace" class="ocr-workspace hidden">
+          <div class="surface image-preview-card">
+            <div class="preview-frame">
+              <img id="ocr-preview-img" class="ocr-preview-img" alt="已上传的图片预览" />
+            </div>
+            <div class="preview-controls">
+              <div class="preview-controls-left">
+                <button type="button" id="rotate-img-btn" class="tool-btn" title="顺时针旋转 90°">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path>
+                    <path d="M21 3v5h-5"></path>
+                  </svg>
+                  <span>旋转</span>
+                </button>
+                <button type="button" id="enhance-img-btn" class="tool-btn" title="提高对比度以便暗光文字识别" aria-pressed="false">
+                  <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="9"></circle>
+                    <path d="M12 3v18a9 9 0 0 0 0-18z" fill="currentColor" stroke="none"></path>
+                  </svg>
+                  <span>增强</span>
+                </button>
+              </div>
+              <div class="preview-controls-right">
+                <button type="button" id="re-ocr-btn" class="tool-btn">重新识别</button>
+                <button type="button" id="replace-img-btn" class="tool-btn">更换</button>
+              </div>
+            </div>
+
+            <div id="ocr-progress-wrap" class="ocr-progress-wrap hidden" role="status" aria-live="polite">
+              <div class="progress-meta">
+                <span id="ocr-status-text">准备识别…</span>
+                <span id="ocr-percent-text" class="tabular">0%</span>
+              </div>
+              <div class="progress-track">
+                <div id="ocr-progress-fill" class="progress-fill" style="width: 0%"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Extracted OCR Text Card -->
+          <div id="ocr-text-card" class="surface ocr-text-card hidden">
+            <div class="card-head">
+              <span class="card-eyebrow">识别原文（可编辑修正）</span>
+              <div class="head-actions">
+                <button type="button" id="unwrap-ocr-btn" class="text-btn" title="将段落内误断的换行合并">整理换行</button>
+                <button type="button" id="copy-ocr-btn" class="text-btn">复制</button>
+              </div>
+            </div>
+            <textarea
+              id="ocr-extracted-input"
+              class="source-textarea ocr-textarea"
+              rows="3"
+              placeholder="识别出的文字会显示在这里…"
+              aria-label="识别出的原文"
+            ></textarea>
+            <div class="ocr-text-footer">
+              <button type="button" id="translate-ocr-btn" class="primary-btn">重新翻译</button>
+            </div>
+          </div>
+
+          <!-- Image Translation Result -->
+          <div id="ocr-result-container" class="result-area" aria-live="polite"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Word Quick-Lookup Bottom Sheet -->
+  <div id="word-sheet-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+  <aside id="word-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="word-sheet-title">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-header">
+      <h2 id="word-sheet-title" class="sheet-title">单词释义</h2>
+      <button type="button" id="close-word-sheet" class="icon-btn" aria-label="关闭释义窗口">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"></path>
+        </svg>
+      </button>
+    </div>
+    <div id="word-sheet-body" class="sheet-body"></div>
+  </aside>
+
+  <!-- Install to Phone Home Screen Sheet -->
+  <div id="install-backdrop" class="sheet-backdrop hidden" aria-hidden="true"></div>
+  <aside id="install-sheet" class="sheet hidden" role="dialog" aria-modal="true" aria-labelledby="install-sheet-title">
+    <div class="sheet-handle" aria-hidden="true"></div>
+    <div class="sheet-header">
+      <h2 id="install-sheet-title" class="sheet-title">添加到手机桌面</h2>
+      <button type="button" id="close-install-sheet" class="icon-btn" aria-label="关闭安装引导">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+          <path d="M18 6 6 18M6 6l12 12"></path>
+        </svg>
+      </button>
+    </div>
+    <div class="sheet-body install-guide">
+      <div class="install-hero">
+        <img src="./icons/icon-192.png" alt="净译图标" width="48" height="48" class="install-icon" />
+        <div>
+          <p class="install-name">净译</p>
+          <p class="install-desc">添加到主屏幕后，全屏无地址栏运行，体验与原生 App 一致。</p>
+        </div>
+      </div>
+
+      <button type="button" id="native-install-btn" class="primary-btn install-cta hidden">立即安装到桌面</button>
+
+      <div class="guide-block">
+        <h3 class="guide-heading">iPhone / iPad（Safari 浏览器）</h3>
+        <ol class="guide-steps">
+          <li>点击浏览器底部的<strong>「分享」</strong>图标（方框带向上箭头）</li>
+          <li>在菜单中下滑找到并点击<strong>「添加到主屏幕」</strong></li>
+          <li>确认名称后点击右上角<strong>「添加」</strong></li>
+        </ol>
+      </div>
+
+      <div class="guide-block">
+        <h3 class="guide-heading">Android（Chrome / Edge / 系统浏览器）</h3>
+        <ol class="guide-steps">
+          <li>点击浏览器右上角或底部的<strong>「菜单」</strong>图标</li>
+          <li>选择<strong>「安装应用」</strong>或<strong>「添加到主屏幕」</strong></li>
+          <li>确认后即可在桌面直接点击打开</li>
+        </ol>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./offline-engine.js"></script>
+  <script src="./ocr.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
