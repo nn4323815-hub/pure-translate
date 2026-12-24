@@ -36,10 +36,10 @@
       <div class="brand">
         <img src="./icons/icon-192.png" alt="净译" class="brand-mark" width="28" height="28" />
         <h1 class="brand-title">净译</h1>
-        <span id="offline-status-pill" class="status-pill" aria-live="polite">
+        <button type="button" id="offline-status-pill" class="status-pill" aria-live="polite" title="离线词库状态">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="offline-status-text">准备词库</span>
-        </span>
+        </button>
       </div>
       <div class="header-actions">
         <button type="button" id="install-btn" class="icon-btn" title="添加到手机桌面" aria-label="添加到手机桌面">
@@ -61,6 +61,10 @@
         </button>
       </div>
     </header>
+
+    <div id="dict-progress-track" class="dict-progress-track hidden" aria-hidden="true">
+      <div id="dict-progress-fill" class="dict-progress-fill" style="width: 0%"></div>
+    </div>
 
     <!-- Primary Controls: Mode Switch + Language Pair Bar -->
     <section class="controls-bar" aria-label="翻译模式与语言选择">

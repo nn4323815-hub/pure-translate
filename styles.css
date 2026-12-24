@@ -1641,10 +1641,36 @@ textarea:focus-visible,
 .status-pill.is-error {
   color: var(--danger);
   background-color: var(--danger-soft);
+  cursor: pointer;
 }
 
 .status-pill.is-error .status-dot {
   background-color: var(--danger);
+}
+
+.status-pill.is-partial {
+  color: var(--accent-text);
+  background-color: var(--surface-subtle);
+}
+
+.status-pill.is-partial .status-dot {
+  background-color: var(--accent);
+}
+
+.dict-progress-track {
+  height: 3px;
+  width: 100%;
+  margin-top: -8px;
+  border-radius: 99px;
+  background-color: var(--border);
+  overflow: hidden;
+}
+
+.dict-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background-color: var(--accent);
+  transition: width 0.2s ease-out;
 }
 
 .lemma-note {

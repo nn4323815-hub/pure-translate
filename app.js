@@ -32,6 +32,8 @@
   const els = {
     statusPill: $('offline-status-pill'),
     statusText: $('offline-status-text'),
+    dictProgressTrack: $('dict-progress-track'),
+    dictProgressFill: $('dict-progress-fill'),
     themeBtn: $('theme-btn'),
     installBtn: $('install-btn'),
     modeSwitch: document.querySelector('.mode-switch'),
@@ -1031,14 +1033,31 @@
     runOcrTranslate(els.ocrExtractedInput.value.trim());
   });
 
-  // Live offline dictionary status pill
-  window.OfflineDict.onStatusChange(({ state: st, message }) => {
+  // Live offline dictionary status pill & slim progress bar
+  window.OfflineDict.onStatusChange(({ state: st, message, progress }) => {
+    const isErr = st === 'error' || st === 'partial-err';
+    const isBusy = st === 'loading' || st === 'partial';
     els.statusPill.classList.toggle('is-ready', st === 'ready');
-    els.statusPill.classList.toggle('is-error', st === 'error');
-    if (st === 'ready') els.statusText.textContent = '离线就绪';
-    else if (st === 'loading') els.statusText.textContent = '加载词库…';
-    else if (st === 'error') els.statusText.textContent = '加载失败';
-    else els.statusText.textContent = message || '准备词库';
+    els.statusPill.classList.toggle('is-partial', st === 'partial');
+    els.statusPill.classList.toggle('is-error', isErr);
+    els.statusText.textContent = message || (st === 'ready' ? '离线就绪' : '准备词库');
+
+    if (isBusy) {
+      els.dictProgressTrack.classList.remove('hidden');
+      els.dictProgressFill.style.width = `${Math.max(4, Math.min(100, progress || 0))}%`;
+    } else {
+      els.dictProgressFill.style.width = st === 'ready' ? '100%' : '0%';
+      setTimeout(() => {
+        if (!els.statusPill.classList.contains('is-partial') && els.statusText.textContent !== message) return;
+        els.dictProgressTrack.classList.add('hidden');
+      }, 260);
+    }
+  });
+
+  els.statusPill.addEventListener('click', () => {
+    if (els.statusPill.classList.contains('is-error')) {
+      window.OfflineDict.ensureLoaded().catch(() => {});
+    }
   });
 
   // Init

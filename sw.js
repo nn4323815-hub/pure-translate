@@ -1,7 +1,9 @@
-const SHELL_CACHE = 'pure-translate-offline-shell-v3';
-const DATA_CACHE = 'pure-translate-offline-data-v1';
+const SHELL_CACHE = 'pure-translate-offline-shell-v4';
+const DATA_CACHE = 'pure-translate-offline-data-v2';
 const OCR_CACHE = 'pure-translate-offline-ocr-v1';
 
+// Only precache the tiny app shell (~120 KB) so install finishes instantly on mobile
+// and never double-downloads the dictionary bundles alongside offline-engine.js.
 const SHELL_ASSETS = [
   './',
   './index.html',
@@ -16,17 +18,12 @@ const SHELL_ASSETS = [
   './icons/favicon-32.png',
 ];
 
-const DATA_ASSETS = [
-  './data/en-dict.bin',
-  './data/zh-dict.bin',
-];
-
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    Promise.all([
-      caches.open(SHELL_CACHE).then((cache) => cache.addAll(SHELL_ASSETS)),
-      caches.open(DATA_CACHE).then((cache) => cache.addAll(DATA_ASSETS)),
-    ]).then(() => self.skipWaiting())
+    caches
+      .open(SHELL_CACHE)
+      .then((cache) => cache.addAll(SHELL_ASSETS))
+      .then(() => self.skipWaiting())
   );
 });
 
@@ -52,14 +49,13 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Let offline-engine.js manage DATA_CACHE directly (prevents WebKit stream-clone stalls)
   if (url.pathname.includes('/data/')) {
     event.respondWith(
       caches.open(DATA_CACHE).then(async (cache) => {
         const cached = await cache.match(request);
         if (cached) return cached;
-        const response = await fetch(request);
-        if (response.ok) cache.put(request, response.clone());
-        return response;
+        return fetch(request);
       })
     );
     return;

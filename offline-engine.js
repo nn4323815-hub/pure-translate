@@ -1,12 +1,20 @@
 (function () {
+  const DATA_CACHE = 'pure-translate-offline-data-v2';
+  const EN_URL = './data/en-dict.json';
+  const ZH_URL = './data/zh-dict.json';
+  const EN_RAW_EST = 9700000;
+  const ZH_RAW_EST = 8610000;
+
   let enDict = null;
   let zhDict = null;
   let lemmaMap = null;
   let enKeys = null;
+  let enWordKeys = null;
   let zhKeys = null;
-  let loadPromise = null;
+  let enLoadPromise = null;
+  let zhLoadPromise = null;
   const statusListeners = new Set();
-  let currentStatus = { state: 'idle', message: '' };
+  let currentStatus = { state: 'idle', message: '准备词库', progress: 0 };
 
   const TAG_LABELS = {
     zk: '中考',
@@ -89,8 +97,8 @@
   const POS_REGEX =
     /^(n|v|vt|vi|a|adj|adv|prep|conj|pron|int|interj|num|art|aux|abbr|pl|phr|modal|det)\.\s*(.*)$/i;
 
-  function emitStatus(state, message) {
-    currentStatus = { state, message };
+  function emitStatus(state, message, progress = 0) {
+    currentStatus = { state, message, progress };
     statusListeners.forEach((fn) => {
       try {
         fn(currentStatus);
@@ -106,32 +114,130 @@
     return () => statusListeners.delete(fn);
   }
 
-  async function fetchGzipJson(url) {
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`词库加载失败 (${res.status})`);
-    const buf = await res.arrayBuffer();
-    const bytes = new Uint8Array(buf);
-    const isGzip = bytes.length >= 2 && bytes[0] === 0x1f && bytes[1] === 0x8b;
-
-    if (isGzip) {
-      if (typeof DecompressionStream === 'function') {
-        const ds = new DecompressionStream('gzip');
-        const stream = new Blob([buf]).stream().pipeThrough(ds);
-        const text = await new Response(stream).text();
-        return JSON.parse(text);
+  async function readCachedJsonText(url) {
+    if (!('caches' in window)) return null;
+    try {
+      const cache = await caches.open(DATA_CACHE);
+      const hit = await cache.match(url);
+      if (hit && hit.ok) {
+        return await hit.text();
       }
-      throw new Error('当前浏览器版本过旧，不支持本地解压离线词库');
+    } catch {
+      // Ignore cache read error and fall back to network
     }
-    return JSON.parse(new TextDecoder('utf-8').decode(bytes));
+    return null;
   }
 
-  function buildIndexes() {
+  async function writeCachedJsonText(url, text) {
+    if (!('caches' in window)) return;
+    try {
+      const cache = await caches.open(DATA_CACHE);
+      await cache.put(
+        url,
+        new Response(text, {
+          status: 200,
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        })
+      );
+    } catch {
+      // Quota or private browsing mode: still usable in memory
+    }
+  }
+
+  /**
+   * Downloads plain JSON over native HTTP gzip/brotli (zero DecompressionStream,
+   * zero iOS Safari blob-stream deadlocks), streams progress, aborts if stalled >15s.
+   */
+  async function fetchJsonWithProgress(url, estBytes, onProgress) {
+    const cachedText = await readCachedJsonText(url);
+    if (cachedText) {
+      onProgress?.(100);
+      return JSON.parse(cachedText);
+    }
+
+    const absUrl = new URL(url, window.location.href).href;
+    let lastError = null;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const controller = new AbortController();
+      let stallTimer = setTimeout(() => controller.abort(), 15000);
+      const resetStall = () => {
+        clearTimeout(stallTimer);
+        stallTimer = setTimeout(() => controller.abort(), 15000);
+      };
+
+      try {
+        const res = await fetch(absUrl, {
+          signal: controller.signal,
+          cache: 'no-cache',
+        });
+        resetStall();
+        if (!res.ok) throw new Error(`词库加载失败 (HTTP ${res.status})`);
+
+        let text = '';
+        if (res.body && typeof res.body.getReader === 'function') {
+          const reader = res.body.getReader();
+          const chunks = [];
+          let received = 0;
+          let lastEmit = 0;
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            resetStall();
+            chunks.push(value);
+            received += value.byteLength;
+            const now = Date.now();
+            if (now - lastEmit > 80) {
+              lastEmit = now;
+              const pct = Math.min(98, Math.round((received / estBytes) * 100));
+              onProgress?.(pct);
+            }
+          }
+
+          const merged = new Uint8Array(received);
+          let offset = 0;
+          for (let i = 0; i < chunks.length; i++) {
+            merged.set(chunks[i], offset);
+            offset += chunks[i].byteLength;
+          }
+          text = new TextDecoder('utf-8').decode(merged);
+        } else {
+          onProgress?.(40);
+          text = await res.text();
+          resetStall();
+        }
+
+        clearTimeout(stallTimer);
+        onProgress?.(99);
+        const parsed = JSON.parse(text);
+        // Save asynchronously to Cache API without blocking UI readiness
+        writeCachedJsonText(url, text);
+        onProgress?.(100);
+        return parsed;
+      } catch (err) {
+        clearTimeout(stallTimer);
+        lastError = err;
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+
+    if (lastError?.name === 'AbortError') {
+      throw new Error('网络超时，点击重试');
+    }
+    throw lastError || new Error('词库加载失败');
+  }
+
+  function buildEnIndexes() {
     lemmaMap = new Map();
     enKeys = Object.keys(enDict);
-    zhKeys = Object.keys(zhDict);
+    enWordKeys = [];
 
     for (let i = 0; i < enKeys.length; i++) {
       const key = enKeys[i];
+      if (!key.includes(' ')) enWordKeys.push(key);
       const entry = enDict[key];
       const exchange = entry && entry[4];
       if (!exchange) continue;
@@ -144,41 +250,80 @@
         const val = p.slice(colon + 1).trim().toLowerCase();
         if (!val || val === key) continue;
         if (kind === '0') {
-          if (enDict[val] && !lemmaMap.has(key)) {
-            lemmaMap.set(key, val);
-          }
+          if (enDict[val] && !lemmaMap.has(key)) lemmaMap.set(key, val);
         } else if (['p', 'd', 'i', '3', 's', 'r', 't'].includes(kind)) {
-          if (!enDict[val] && !lemmaMap.has(val)) {
-            lemmaMap.set(val, key);
-          }
+          if (!enDict[val] && !lemmaMap.has(val)) lemmaMap.set(val, key);
         }
       }
     }
   }
 
-  async function ensureLoaded() {
-    if (enDict && zhDict) return true;
-    if (loadPromise) return loadPromise;
+  function ensureEnLoaded() {
+    if (enDict) return Promise.resolve(true);
+    if (enLoadPromise) return enLoadPromise;
 
-    emitStatus('loading', '正在加载离线词库…');
-    loadPromise = (async () => {
-      try {
-        const [en, zh] = await Promise.all([
-          fetchGzipJson('./data/en-dict.bin'),
-          fetchGzipJson('./data/zh-dict.bin'),
-        ]);
-        enDict = en;
-        zhDict = zh;
-        buildIndexes();
-        emitStatus('ready', '离线词库已就绪');
-        return true;
-      } catch (err) {
-        loadPromise = null;
-        emitStatus('error', err.message || '离线词库加载失败');
-        throw err;
+    emitStatus('loading', '加载英文词库 0%', 4);
+    enLoadPromise = fetchJsonWithProgress(EN_URL, EN_RAW_EST, (pct) => {
+      const overall = Math.round(pct * 0.52);
+      if (!enDict) {
+        emitStatus('loading', `加载英文词库 ${pct}%`, Math.max(4, overall));
       }
-    })();
-    return loadPromise;
+    })
+      .then((data) => {
+        enDict = data;
+        buildEnIndexes();
+        if (zhDict) {
+          emitStatus('ready', '离线就绪', 100);
+        } else {
+          emitStatus('partial', '英文就绪 · 加载中文…', 55);
+        }
+        return true;
+      })
+      .catch((err) => {
+        enLoadPromise = null;
+        emitStatus('error', err.message || '加载失败，点此重试', 0);
+        throw err;
+      });
+
+    return enLoadPromise;
+  }
+
+  function ensureZhLoaded() {
+    if (zhDict) return Promise.resolve(true);
+    if (zhLoadPromise) return zhLoadPromise;
+
+    zhLoadPromise = fetchJsonWithProgress(ZH_URL, ZH_RAW_EST, (pct) => {
+      if (enDict && !zhDict) {
+        const overall = 54 + Math.round(pct * 0.46);
+        emitStatus('partial', `英文就绪 · 加载中文 ${pct}%`, overall);
+      }
+    })
+      .then((data) => {
+        zhDict = data;
+        zhKeys = Object.keys(zhDict);
+        if (enDict) {
+          emitStatus('ready', '离线就绪', 100);
+        }
+        return true;
+      })
+      .catch((err) => {
+        zhLoadPromise = null;
+        if (!enDict) {
+          emitStatus('error', err.message || '加载失败，点此重试', 0);
+        } else {
+          emitStatus('partial-err', '中文词库未载完 · 点重试', 55);
+        }
+        throw err;
+      });
+
+    return zhLoadPromise;
+  }
+
+  async function ensureLoaded() {
+    // Load EN first so default EN->ZH works ASAP, then ZH right after without competing for bandwidth
+    await ensureEnLoaded();
+    ensureZhLoaded().catch(() => {});
+    return true;
   }
 
   function detectLanguage(text) {
@@ -260,7 +405,6 @@
     const { defs, domain } = parseEnDefinitions(trStr);
     const first = defs[0]?.meaning || domain[0]?.meaning || '';
     if (!first) return '';
-    // Pick concise first sense without parenthetical bloat
     const seg = first.split(/[；;，,]/)[0].trim();
     return seg.replace(/\([^)]*\)/g, '').replace(/（[^）]*）/g, '').trim() || first.slice(0, 18);
   }
@@ -280,7 +424,6 @@
       const base = lemmaMap.get(low);
       if (enDict[base]) return { key: base, lemmaOf: low };
     }
-    // Lightweight English fallback stemming
     const rules = [
       [/ies$/, 'y'],
       [/ied$/, 'y'],
@@ -296,11 +439,12 @@
       for (const [re, rep] of rules) {
         if (re.test(low)) {
           const cand = low.replace(re, rep);
-          if (cand.length >= 2 && enDict[cand]) {
-            return { key: cand, lemmaOf: low };
-          }
-          // Double consonant e.g. running -> run
-          if ((re.source === 'ing$' || re.source === 'ed$') && cand.length >= 3 && cand[cand.length - 1] === cand[cand.length - 2]) {
+          if (cand.length >= 2 && enDict[cand]) return { key: cand, lemmaOf: low };
+          if (
+            (re.source === 'ing$' || re.source === 'ed$') &&
+            cand.length >= 3 &&
+            cand[cand.length - 1] === cand[cand.length - 2]
+          ) {
             const single = cand.slice(0, -1);
             if (enDict[single]) return { key: single, lemmaOf: low };
           }
@@ -337,9 +481,7 @@
     const definitions = [];
     for (const line of lines) {
       const parts = line.split(';').map((s) => s.trim()).filter(Boolean);
-      for (const p of parts) {
-        definitions.push({ pos: '', meaning: p });
-      }
+      for (const p of parts) definitions.push({ pos: '', meaning: p });
     }
     return {
       query: originalQuery,
@@ -352,21 +494,20 @@
   }
 
   function suggest(prefix, lang = 'en') {
-    if (!enDict || !zhDict) return [];
     const q = String(prefix || '').trim();
     if (!q) return [];
     const out = [];
 
     if (lang === 'en') {
+      if (!enDict || !enWordKeys) return [];
       const low = q.toLowerCase();
       if (low.length > 30 || /[\u3400-\u9fff\s]/.test(low)) return [];
-      const exact = enDict[low];
-      if (exact) {
-        out.push({ entry: low, explain: shortEnMeaning(exact[1]), tagged: Boolean(exact[3]) });
+      if (enDict[low]) {
+        out.push({ entry: low, explain: shortEnMeaning(enDict[low][1]), tagged: Boolean(enDict[low][3]) });
       }
       const candidates = [];
-      for (let i = 0; i < enKeys.length; i++) {
-        const k = enKeys[i];
+      for (let i = 0; i < enWordKeys.length; i++) {
+        const k = enWordKeys[i];
         if (k === low || !k.startsWith(low)) continue;
         const e = enDict[k];
         if (!e) continue;
@@ -382,15 +523,12 @@
     }
 
     if (lang === 'zh') {
+      if (!zhDict || !zhKeys) return [];
       if (q.length > 6 || /[a-zA-Z]/.test(q)) return [];
-      if (zhDict[q]) {
-        out.push({ entry: q, explain: shortZhMeaning(zhDict[q][1]) });
-      }
+      if (zhDict[q]) out.push({ entry: q, explain: shortZhMeaning(zhDict[q][1]) });
       for (let i = 0; i < zhKeys.length && out.length < 6; i++) {
         const k = zhKeys[i];
-        if (k !== q && k.startsWith(q)) {
-          out.push({ entry: k, explain: shortZhMeaning(zhDict[k][1]) });
-        }
+        if (k !== q && k.startsWith(q)) out.push({ entry: k, explain: shortZhMeaning(zhDict[k][1]) });
       }
       return out;
     }
@@ -399,32 +537,25 @@
   }
 
   function translateEnSentence(text) {
-    // Tokenize into words, spaces, and punctuation preserving structure
     const tokens = text.match(/[A-Za-z][A-Za-z'-]*|\d+(?:[.,]\d+)?|[^\w\s]+|\s+/g) || [];
     const wordPositions = [];
     tokens.forEach((tok, idx) => {
-      if (/^[A-Za-z][A-Za-z'-]*$/.test(tok)) {
-        wordPositions.push(idx);
-      }
+      if (/^[A-Za-z][A-Za-z'-]*$/.test(tok)) wordPositions.push(idx);
     });
 
     const glossary = [];
     const seenKeys = new Set();
     const roughParts = [];
     let pIdx = 0;
-
-    // Skip noise words when constructing compact gloss string while still listing them if queried individually
     const STOP_GLOSS = new Set(['a', 'an', 'the']);
 
     while (pIdx < wordPositions.length) {
       let matched = false;
-      // Try longest phrase match (4 -> 3 -> 2 words)
       const maxSpan = Math.min(4, wordPositions.length - pIdx);
       for (let span = maxSpan; span >= 2; span--) {
         const startTokIdx = wordPositions[pIdx];
         const endTokIdx = wordPositions[pIdx + span - 1];
         const between = tokens.slice(startTokIdx, endTokIdx + 1).join('');
-        // Do not bridge across sentence punctuation
         if (/[,.;:!?\n]/.test(between)) continue;
         const phraseKey = between.replace(/\s+/g, ' ').toLowerCase();
         if (enDict[phraseKey]) {
@@ -442,7 +573,6 @@
               isPhrase: true,
             });
           }
-          // Keep trailing punctuation after phrase
           const nextWordStart = pIdx + span < wordPositions.length ? wordPositions[pIdx + span] : tokens.length;
           const trail = tokens.slice(endTokIdx + 1, nextWordStart).join('').trim();
           if (trail && /[,.;:!?\n]/.test(trail)) roughParts.push(trail.replace(/\n+/g, '\n'));
@@ -460,9 +590,7 @@
         if (res) {
           const entry = enDict[res.key];
           const short = CORE_GLOSS[low] || shortEnMeaning(entry[1]);
-          if (!STOP_GLOSS.has(low) && short) {
-            roughParts.push(short);
-          }
+          if (!STOP_GLOSS.has(low) && short) roughParts.push(short);
           if (!STOP_GLOSS.has(low) && !seenKeys.has(res.key)) {
             seenKeys.add(res.key);
             glossary.push({
@@ -486,7 +614,6 @@
       }
     }
 
-    // Tidy rough line spacing around punctuation and newlines
     const rough = roughParts
       .join(' ')
       .replace(/ *\n */g, '\n')
@@ -494,10 +621,7 @@
       .replace(/([\u3400-\u9fff])\s+([\u3400-\u9fff])/g, '$1$2')
       .trim();
 
-    return {
-      roughTranslation: rough || text,
-      glossary,
-    };
+    return { roughTranslation: rough || text, glossary };
   }
 
   function translateZhSentence(text) {
@@ -518,7 +642,6 @@
         continue;
       }
       if (!/[\u3400-\u9fff]/.test(ch)) {
-        // Group consecutive Latin/number/punctuation runs
         let j = i + 1;
         while (j < text.length && !/[\u3400-\u9fff\n\s]/.test(text[j])) j++;
         const run = text.slice(i, j);
@@ -528,7 +651,6 @@
         continue;
       }
 
-      // Greedy forward MaxMatch (up to 8 chars)
       let matchedWord = '';
       const maxLen = Math.min(8, text.length - i);
       for (let len = maxLen; len >= 1; len--) {
@@ -567,14 +689,10 @@
       .replace(/ *([,.!?;:])/g, '$1')
       .trim();
 
-    return {
-      roughTranslation: rough || text,
-      glossary,
-    };
+    return { roughTranslation: rough || text, glossary };
   }
 
   async function translate(rawText, requestedFrom = 'en') {
-    await ensureLoaded();
     const text = String(rawText || '').replace(/\r\n/g, '\n').trim();
     if (!text) throw new Error('请输入需要翻译的内容');
 
@@ -588,6 +706,7 @@
     const cleanSingle = text.replace(/^[“"'(\[]+|[”"')\].,!?;:。，！？；：]+$/g, '').trim();
 
     if (effectiveFrom === 'en') {
+      await ensureEnLoaded();
       if (!text.includes('\n') && text.split(/\s+/).length <= 4) {
         const resolved = resolveEnKey(cleanSingle);
         if (resolved) {
@@ -615,7 +734,7 @@
       };
     }
 
-    // ZH -> EN
+    await ensureZhLoaded();
     if (!text.includes('\n') && cleanSingle.length <= 10 && zhDict[cleanSingle]) {
       return {
         query: text,
@@ -643,6 +762,8 @@
 
   window.OfflineDict = {
     ensureLoaded,
+    ensureEnLoaded,
+    ensureZhLoaded,
     onStatusChange,
     suggest,
     translate,
