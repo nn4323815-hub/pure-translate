@@ -614,12 +614,16 @@
       }
     }
 
-    const rough = roughParts
+    let rough = roughParts
       .join(' ')
       .replace(/ *\n */g, '\n')
-      .replace(/ *([，。；：！？.,;:!?])/g, '$1')
-      .replace(/([\u3400-\u9fff])\s+([\u3400-\u9fff])/g, '$1$2')
-      .trim();
+      .replace(/ *([，。；：！？.,;:!?])/g, '$1');
+    let prevRough;
+    do {
+      prevRough = rough;
+      rough = rough.replace(/([\u3400-\u9fff])\s+([\u3400-\u9fff])/g, '$1$2');
+    } while (rough !== prevRough);
+    rough = rough.trim();
 
     return { roughTranslation: rough || text, glossary };
   }
@@ -760,6 +764,110 @@
     };
   }
 
+  function translateEnRunCompact(text) {
+    const clean = text.trim();
+    const edgeStripped = clean.replace(/^[“"'(\[]+|[”"')\].,!?;:]+$/g, '').trim();
+    if (edgeStripped && !edgeStripped.includes(' ')) {
+      const resolved = resolveEnKey(edgeStripped);
+      if (resolved) {
+        const low = edgeStripped.toLowerCase();
+        const short = CORE_GLOSS[low] || shortEnMeaning(enDict[resolved.key][1]);
+        if (short) {
+          const lead = clean.slice(0, clean.indexOf(edgeStripped));
+          const tail = clean.slice(clean.indexOf(edgeStripped) + edgeStripped.length);
+          return `${lead}${short}${tail}`;
+        }
+      }
+    }
+    if (edgeStripped && enDict[edgeStripped.toLowerCase()]) {
+      const short = shortEnMeaning(enDict[edgeStripped.toLowerCase()][1]);
+      if (short) {
+        const lead = clean.slice(0, clean.indexOf(edgeStripped));
+        const tail = clean.slice(clean.indexOf(edgeStripped) + edgeStripped.length);
+        return `${lead}${short}${tail}`;
+      }
+    }
+    return translateEnSentence(clean).roughTranslation;
+  }
+
+  function translateZhRunCompact(text) {
+    const clean = text.trim();
+    if (zhDict[clean]) return shortZhMeaning(zhDict[clean][1]);
+    return translateZhSentence(clean).roughTranslation;
+  }
+
+  /**
+   * Translates OCR lines 1-to-1 strictly into targetLang ('zh' or 'en').
+   * Lines/segments already in targetLang (or numbers/prices/symbols) are kept untouched.
+   */
+  async function translateLinesToTarget(lines, targetLang = 'zh') {
+    const target = targetLang === 'en' ? 'en' : 'zh';
+    if (target === 'zh') await ensureEnLoaded();
+    else await ensureZhLoaded();
+
+    const items = [];
+    for (let i = 0; i < (lines || []).length; i++) {
+      const rawObj = typeof lines[i] === 'string' ? { text: lines[i], bbox: null } : lines[i];
+      const text = String(rawObj?.text || '').trim();
+      if (!text) continue;
+
+      const hasZh = /[\u3400-\u9fff]/.test(text);
+      const hasEn = /[a-zA-Z]/.test(text);
+
+      // Already purely in target language (or pure digits/currency/punctuation) -> keep verbatim
+      if (target === 'zh' && !hasEn) {
+        items.push({ ...rawObj, source: text, translated: text, skipped: true });
+        continue;
+      }
+      if (target === 'en' && !hasZh) {
+        items.push({ ...rawObj, source: text, translated: text, skipped: true });
+        continue;
+      }
+
+      if (target === 'zh') {
+        if (!hasZh) {
+          // Pure English line
+          const tr = translateEnRunCompact(text);
+          items.push({ ...rawObj, source: text, translated: tr || text, skipped: false });
+        } else {
+          // Mixed line: keep Chinese/numbers/symbols verbatim, translate only English runs
+          const parts = text.split(/([A-Za-z][A-Za-z0-9'\-]*(?:\s+[A-Za-z][A-Za-z0-9'\-]*)*)/);
+          const rebuilt = parts
+            .map((part) => {
+              if (!part) return '';
+              if (/^[A-Za-z]/.test(part)) return translateEnRunCompact(part);
+              return part;
+            })
+            .join('');
+          items.push({ ...rawObj, source: text, translated: rebuilt, skipped: false });
+        }
+      } else {
+        // target === 'en'
+        if (!hasEn) {
+          // Pure Chinese line
+          const tr = translateZhRunCompact(text);
+          items.push({ ...rawObj, source: text, translated: tr || text, skipped: false });
+        } else {
+          // Mixed line: keep English/numbers/symbols verbatim, translate only Chinese runs
+          const parts = text.split(/([\u3400-\u9fff]+)/);
+          const rebuilt = parts
+            .map((part) => {
+              if (!part) return '';
+              if (/[\u3400-\u9fff]/.test(part)) return translateZhRunCompact(part);
+              return part;
+            })
+            .join(' ')
+            .replace(/\s+/g, ' ')
+            .replace(/ *([,.:;!?])/g, '$1')
+            .trim();
+          items.push({ ...rawObj, source: text, translated: rebuilt, skipped: false });
+        }
+      }
+    }
+
+    return items;
+  }
+
   window.OfflineDict = {
     ensureLoaded,
     ensureEnLoaded,
@@ -767,6 +875,7 @@
     onStatusChange,
     suggest,
     translate,
+    translateLinesToTarget,
     detectLanguage,
   };
 })();

@@ -178,11 +178,11 @@
       <!-- Image Translation Panel -->
       <section id="panel-image" class="panel hidden" role="tabpanel" aria-labelledby="tab-image">
         <div class="ocr-lang-row">
-          <span class="ocr-lang-label">识别文字类型</span>
+          <span class="ocr-lang-label">识别模式</span>
           <div class="ocr-lang-pills" role="radiogroup" aria-label="图片文字语言">
-            <button type="button" class="mini-pill is-active" data-ocr-lang="eng" role="radio" aria-checked="true">英文</button>
-            <button type="button" class="mini-pill" data-ocr-lang="chi_sim+eng" role="radio" aria-checked="false">中英混排</button>
-            <button type="button" class="mini-pill" data-ocr-lang="chi_sim" role="radio" aria-checked="false">中文</button>
+            <button type="button" class="mini-pill is-active" data-ocr-lang="eng+chi_sim" role="radio" aria-checked="true">中英自动</button>
+            <button type="button" class="mini-pill" data-ocr-lang="eng" role="radio" aria-checked="false">仅英文</button>
+            <button type="button" class="mini-pill" data-ocr-lang="chi_sim" role="radio" aria-checked="false">仅中文</button>
           </div>
         </div>
 
@@ -198,8 +198,8 @@
               <path d="M7 10h10M7 14h6"></path>
             </svg>
           </div>
-          <p class="drop-title">拍照或选择图片，识别文字并翻译</p>
-          <p class="drop-subtitle">内置离线识别引擎，首次加载后可无网秒开；电脑端支持拖拽或粘贴截图</p>
+          <p class="drop-title">拍照或选择图片，直接译为目标语言</p>
+          <p class="drop-subtitle">逐行一一对应翻译，已是目标语言的文字保持不变；离线引擎首次加载后断网可用</p>
           <div class="drop-actions">
             <button type="button" id="camera-btn" class="primary-btn">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -223,10 +223,14 @@
         <div id="ocr-workspace" class="ocr-workspace hidden">
           <div class="surface image-preview-card">
             <div class="preview-frame">
-              <img id="ocr-preview-img" class="ocr-preview-img" alt="已上传的图片预览" />
+              <img id="ocr-preview-img" class="ocr-preview-img" alt="图片翻译预览" />
             </div>
             <div class="preview-controls">
               <div class="preview-controls-left">
+                <div class="preview-mode-pills" role="tablist" aria-label="图片显示模式">
+                  <button type="button" id="view-translated-btn" class="mini-pill is-active" role="tab" aria-selected="true">译图</button>
+                  <button type="button" id="view-original-btn" class="mini-pill" role="tab" aria-selected="false">原图</button>
+                </div>
                 <button type="button" id="rotate-img-btn" class="tool-btn" title="顺时针旋转 90°">
                   <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <path d="M21 12a9 9 0 1 1-2.64-6.36L21 8"></path>
@@ -243,7 +247,7 @@
                 </button>
               </div>
               <div class="preview-controls-right">
-                <button type="button" id="re-ocr-btn" class="tool-btn">重新识别</button>
+                <button type="button" id="re-ocr-btn" class="tool-btn">重识</button>
                 <button type="button" id="replace-img-btn" class="tool-btn">更换</button>
               </div>
             </div>
@@ -259,29 +263,29 @@
             </div>
           </div>
 
-          <!-- Extracted OCR Text Card -->
+          <!-- Image Target-Language-Only Result -->
+          <div id="ocr-result-container" class="result-area" aria-live="polite"></div>
+
+          <!-- Optional Editable Source Card (hidden by default so only target language shows) -->
           <div id="ocr-text-card" class="surface ocr-text-card hidden">
             <div class="card-head">
-              <span class="card-eyebrow">识别原文（可编辑修正）</span>
+              <span class="card-eyebrow">编辑识别文字（修正后点重译）</span>
               <div class="head-actions">
-                <button type="button" id="unwrap-ocr-btn" class="text-btn" title="将段落内误断的换行合并">整理换行</button>
                 <button type="button" id="copy-ocr-btn" class="text-btn">复制</button>
+                <button type="button" id="hide-ocr-btn" class="text-btn">收起</button>
               </div>
             </div>
             <textarea
               id="ocr-extracted-input"
               class="source-textarea ocr-textarea"
               rows="3"
-              placeholder="识别出的文字会显示在这里…"
-              aria-label="识别出的原文"
+              placeholder="识别出的文字…"
+              aria-label="编辑识别出的原文"
             ></textarea>
             <div class="ocr-text-footer">
               <button type="button" id="translate-ocr-btn" class="primary-btn">重新翻译</button>
             </div>
           </div>
-
-          <!-- Image Translation Result -->
-          <div id="ocr-result-container" class="result-area" aria-live="polite"></div>
         </div>
       </section>
     </main>

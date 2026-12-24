@@ -82,11 +82,6 @@
     return worker;
   }
 
-  /**
-   * Preprocesses an image file or blob onto a canvas: applies orientation,
-   * caps max dimension to keep mobile memory low, optionally rotates and
-   * boosts contrast for low-light or shadowed photographs.
-   */
   async function preprocessImage(source, { rotation = 0, enhance = false } = {}) {
     let bitmap;
     if (typeof createImageBitmap === 'function') {
@@ -138,7 +133,6 @@
     if (enhance) {
       const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
       const data = imgData.data;
-      // Grayscale + gentle contrast stretching for crisp printed text
       for (let i = 0; i < data.length; i += 4) {
         const gray = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
         const contrasted = Math.max(0, Math.min(255, (gray - 128) * 1.48 + 132));
@@ -168,7 +162,6 @@
       text = text.replace(/([（【《「])\s+([\u3400-\u9fff])/g, '$1$2');
     }
 
-    // Collapse redundant spaces and blank lines
     const lines = text
       .split('\n')
       .map((line) => line.replace(/[ \t]+/g, ' ').trim())
@@ -214,23 +207,183 @@
       .join('\n\n');
   }
 
-  async function recognizeCanvas(canvas, langMode, onProgress) {
+  function extractStructuredLines(data, langMode) {
+    const out = [];
+    const blocks = data?.blocks || [];
+    for (let bi = 0; bi < blocks.length; bi++) {
+      const paras = blocks[bi]?.paragraphs || [];
+      for (let pi = 0; pi < paras.length; pi++) {
+        const lines = paras[pi]?.lines || [];
+        for (let li = 0; li < lines.length; li++) {
+          const line = lines[li];
+          const cleaned = cleanOcrText(line?.text || '', langMode);
+          if (!cleaned) continue;
+          const conf = Number(line?.confidence || 0);
+          // Filter out isolated low-confidence punctuation/speckle noise
+          if (conf < 25 && cleaned.length <= 2 && !/[\u3400-\u9fff0-9]/.test(cleaned)) {
+            continue;
+          }
+          const b = line?.bbox;
+          if (b && b.x1 > b.x0 && b.y1 > b.y0) {
+            out.push({
+              text: cleaned,
+              bbox: { x0: b.x0, y0: b.y0, x1: b.x1, y1: b.y1 },
+              confidence: conf,
+            });
+          } else {
+            out.push({ text: cleaned, bbox: null, confidence: conf });
+          }
+        }
+      }
+    }
+
+    if (out.length === 0) {
+      const fallbackText = cleanOcrText(data?.text || '', langMode);
+      if (fallbackText) {
+        fallbackText.split('\n').forEach((ln) => {
+          const t = ln.trim();
+          if (t) out.push({ text: t, bbox: null, confidence: 100 });
+        });
+      }
+    }
+
+    // Sort top-to-bottom, left-to-right for natural 1-to-1 reading order
+    out.sort((a, b) => {
+      if (!a.bbox || !b.bbox) return 0;
+      const midA = (a.bbox.y0 + a.bbox.y1) / 2;
+      const midB = (b.bbox.y0 + b.bbox.y1) / 2;
+      const lineTol = Math.min(a.bbox.y1 - a.bbox.y0, b.bbox.y1 - b.bbox.y0) * 0.55;
+      if (Math.abs(midA - midB) <= lineTol) return a.bbox.x0 - b.bbox.x0;
+      return midA - midB;
+    });
+
+    return out;
+  }
+
+  async function recognizeLines(canvas, langMode, onProgress) {
     progressCallback = onProgress;
     try {
       onProgress?.({ status: '正在准备离线识别引擎…', progress: 5, rawStatus: 'loading' });
       const worker = await ensureWorker(langMode);
-      const result = await worker.recognize(canvas);
-      const cleaned = cleanOcrText(result?.data?.text || '', langMode);
+      const result = await worker.recognize(canvas, {}, { blocks: true, text: true });
+      const lines = extractStructuredLines(result?.data, langMode);
+      const fullText = lines.map((l) => l.text).join('\n');
       onProgress?.({ status: '识别完成', progress: 100, rawStatus: 'done' });
-      return cleaned;
+      return { text: fullText, lines };
     } finally {
       progressCallback = null;
     }
   }
 
+  async function recognizeCanvas(canvas, langMode, onProgress) {
+    const res = await recognizeLines(canvas, langMode, onProgress);
+    return res.text;
+  }
+
+  function samplePerimeterColor(ctx, bbox, width, height) {
+    const pts = [
+      [Math.max(0, bbox.x0 - 3), Math.max(0, bbox.y0 - 3)],
+      [Math.min(width - 1, bbox.x1 + 3), Math.max(0, bbox.y0 - 3)],
+      [Math.max(0, bbox.x0 - 3), Math.min(height - 1, bbox.y1 + 3)],
+      [Math.min(width - 1, bbox.x1 + 3), Math.min(height - 1, bbox.y1 + 3)],
+      [Math.max(0, bbox.x0 - 3), Math.round((bbox.y0 + bbox.y1) / 2)],
+      [Math.min(width - 1, bbox.x1 + 3), Math.round((bbox.y0 + bbox.y1) / 2)],
+    ];
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const d = ctx.getImageData(pts[i][0], pts[i][1], 1, 1).data;
+      r += d[0];
+      g += d[1];
+      b += d[2];
+    }
+    r = Math.round(r / pts.length);
+    g = Math.round(g / pts.length);
+    b = Math.round(b / pts.length);
+    const luma = 0.299 * r + 0.587 * g + 0.114 * b;
+    return {
+      bg: `rgb(${r}, ${g}, ${b})`,
+      fg: luma > 138 ? '#18191C' : '#F7F8FA',
+    };
+  }
+
+  function drawRoundedRect(ctx, x, y, w, h, r) {
+    const radius = Math.min(r, w / 2, h / 2);
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.arcTo(x + w, y, x + w, y + h, radius);
+    ctx.arcTo(x + w, y + h, x, y + h, radius);
+    ctx.arcTo(x, y + h, x, y, radius);
+    ctx.arcTo(x, y, x + w, y, radius);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  /**
+   * Paints target-language translations directly over source-language bboxes
+   * while leaving lines already in the target language completely untouched.
+   */
+  function renderTranslatedOverlay(baseCanvas, items) {
+    const out = document.createElement('canvas');
+    out.width = baseCanvas.width;
+    out.height = baseCanvas.height;
+    const ctx = out.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(baseCanvas, 0, 0);
+
+    const fontStack =
+      '-apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
+
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (!item || item.skipped || !item.bbox || !item.translated) continue;
+
+      const b = item.bbox;
+      const boxH = Math.max(14, b.y1 - b.y0);
+      const boxW = Math.max(20, b.x1 - b.x0);
+      const padX = Math.max(4, Math.round(boxH * 0.14));
+      const padY = Math.max(3, Math.round(boxH * 0.12));
+
+      const x = Math.max(0, b.x0 - padX);
+      const y = Math.max(0, b.y0 - padY);
+      const availW = Math.min(out.width - x - 2, out.width - x);
+      const rectW = Math.min(out.width - x, boxW + padX * 2);
+      const rectH = Math.min(out.height - y, boxH + padY * 2);
+
+      const { bg, fg } = samplePerimeterColor(ctx, b, out.width, out.height);
+
+      // Fit translated text size to match neighboring lines naturally without unnecessary shrinking
+      let fontSize = Math.max(13, Math.min(Math.round(boxH * 0.96), 76));
+      ctx.font = `500 ${fontSize}px ${fontStack}`;
+      let measured = ctx.measureText(item.translated).width;
+      const maxDrawW = Math.max(rectW, Math.min(availW, Math.max(boxW * 1.9 + 140, out.width - x - 8)));
+
+      while (measured > maxDrawW - padX * 2 && fontSize > 12) {
+        fontSize -= 1;
+        ctx.font = `500 ${fontSize}px ${fontStack}`;
+        measured = ctx.measureText(item.translated).width;
+      }
+
+      const drawBoxW = Math.max(rectW, Math.min(availW, measured + padX * 2));
+
+      // Mask original source text cleanly
+      ctx.fillStyle = bg;
+      drawRoundedRect(ctx, x, y, drawBoxW, rectH, Math.max(4, Math.round(boxH * 0.16)));
+
+      // Paint target-language text neatly centered vertically
+      ctx.fillStyle = fg;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(item.translated, x + padX, y + rectH / 2 + 1, drawBoxW - padX * 2);
+    }
+
+    return out;
+  }
+
   window.PureOCR = {
     preprocessImage,
+    recognizeLines,
     recognizeCanvas,
+    renderTranslatedOverlay,
     smartUnwrapLines,
   };
 })();

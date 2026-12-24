@@ -1,4 +1,4 @@
-const SHELL_CACHE = 'pure-translate-offline-shell-v4';
+const SHELL_CACHE = 'pure-translate-offline-shell-v5';
 const DATA_CACHE = 'pure-translate-offline-data-v2';
 const OCR_CACHE = 'pure-translate-offline-ocr-v1';
 
@@ -49,7 +49,6 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
-  // Let offline-engine.js manage DATA_CACHE directly (prevents WebKit stream-clone stalls)
   if (url.pathname.includes('/data/')) {
     event.respondWith(
       caches.open(DATA_CACHE).then(async (cache) => {

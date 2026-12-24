@@ -1760,6 +1760,46 @@ textarea:focus-visible,
   line-height: 1.5;
 }
 
+.preview-mode-pills {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+
+.ocr-target-lines {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ocr-target-line {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  margin: 0 -10px;
+  border-radius: var(--radius-sm);
+  border-bottom: 1px solid var(--border);
+  font-size: 1.05rem;
+  line-height: 1.55;
+  color: var(--ink);
+  word-break: break-word;
+  transition: background-color 0.14s var(--ease-out);
+  user-select: text;
+}
+
+.ocr-target-line:last-child {
+  border-bottom: none;
+}
+
+.ocr-target-line:hover {
+  background-color: var(--surface-subtle);
+}
+
+.ocr-preview-frame-tall {
+  max-height: 420px;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

@@ -6,11 +6,16 @@
     from: 'en', // default EN -> ZH
     to: 'zh',
     swapRotated: false,
-    ocrLang: 'eng',
+    ocrLang: 'eng+chi_sim',
     ocrLangManual: false,
     imageFile: null,
     imageRotation: 0,
     imageEnhance: false,
+    ocrView: 'translated', // 'translated' | 'original'
+    ocrBaseCanvas: null,
+    ocrOrigDataUrl: '',
+    ocrTransDataUrl: '',
+    ocrLines: [],
     ocrBusy: false,
     ocrQueued: false,
     lastSubmittedQuery: '',
@@ -63,6 +68,8 @@
     albumBtn: $('album-btn'),
     ocrWorkspace: $('ocr-workspace'),
     ocrPreviewImg: $('ocr-preview-img'),
+    viewTranslatedBtn: $('view-translated-btn'),
+    viewOriginalBtn: $('view-original-btn'),
     rotateImgBtn: $('rotate-img-btn'),
     enhanceImgBtn: $('enhance-img-btn'),
     reOcrBtn: $('re-ocr-btn'),
@@ -73,8 +80,8 @@
     ocrProgressFill: $('ocr-progress-fill'),
     ocrTextCard: $('ocr-text-card'),
     ocrExtractedInput: $('ocr-extracted-input'),
-    unwrapOcrBtn: $('unwrap-ocr-btn'),
     copyOcrBtn: $('copy-ocr-btn'),
+    hideOcrBtn: $('hide-ocr-btn'),
     translateOcrBtn: $('translate-ocr-btn'),
     ocrResultContainer: $('ocr-result-container'),
     // Sheets & Toast
@@ -209,10 +216,6 @@
     els.langToBtn.textContent = state.to === 'zh' ? '中文' : '英文';
     els.sourceInput.placeholder =
       state.from === 'en' ? '输入英文单词、短语或句子…' : '输入中文词语、成语或句子…';
-
-    if (!state.ocrLangManual) {
-      setOcrLang(state.from === 'zh' ? 'chi_sim+eng' : 'eng', false);
-    }
   }
 
   function setDirection(from, { retranslate = true } = {}) {
@@ -227,8 +230,8 @@
     if (retranslate) {
       if (state.mode === 'text' && els.sourceInput.value.trim()) {
         runTextTranslate(els.sourceInput.value.trim());
-      } else if (state.mode === 'image' && els.ocrExtractedInput.value.trim()) {
-        runOcrTranslate(els.ocrExtractedInput.value.trim());
+      } else if (state.mode === 'image' && state.ocrLines.length > 0) {
+        renderOcrTargetOnly(state.ocrLines);
       }
     }
   }
@@ -644,21 +647,102 @@
     }
   }
 
-  async function runOcrTranslate(raw) {
-    const text = String(raw || '').trim();
-    if (!text) {
+  function setOcrView(view) {
+    state.ocrView = view === 'original' ? 'original' : 'translated';
+    const isTrans = state.ocrView === 'translated';
+    els.viewTranslatedBtn.classList.toggle('is-active', isTrans);
+    els.viewTranslatedBtn.setAttribute('aria-selected', String(isTrans));
+    els.viewOriginalBtn.classList.toggle('is-active', !isTrans);
+    els.viewOriginalBtn.setAttribute('aria-selected', String(!isTrans));
+    if (isTrans && state.ocrTransDataUrl) {
+      els.ocrPreviewImg.src = state.ocrTransDataUrl;
+    } else if (state.ocrOrigDataUrl) {
+      els.ocrPreviewImg.src = state.ocrOrigDataUrl;
+    }
+  }
+
+  async function renderOcrTargetOnly(lines, { fromEditedText = false } = {}) {
+    const cleanLines = (lines || []).filter((l) => {
+      const t = typeof l === 'string' ? l.trim() : String(l?.text || '').trim();
+      return Boolean(t);
+    });
+    if (cleanLines.length === 0) {
       els.ocrResultContainer.replaceChildren();
       return;
     }
+
     const reqId = ++currentOcrRequestId;
     renderSkeleton(els.ocrResultContainer);
+
     try {
-      const data = await window.OfflineDict.translate(text, state.from);
+      const targetLang = state.to; // 'zh' or 'en'
+      const items = await window.OfflineDict.translateLinesToTarget(cleanLines, targetLang);
       if (reqId !== currentOcrRequestId) return;
-      els.ocrResultContainer.replaceChildren(buildResultNode(data));
+
+      // Paint in-place translated overlay on top of original photo when bboxes exist
+      if (!fromEditedText && state.ocrBaseCanvas && items.some((it) => it.bbox && !it.skipped)) {
+        const overlayCanvas = window.PureOCR.renderTranslatedOverlay(state.ocrBaseCanvas, items);
+        state.ocrTransDataUrl = overlayCanvas.toDataURL('image/jpeg', 0.9);
+      } else {
+        state.ocrTransDataUrl = state.ocrOrigDataUrl;
+      }
+      setOcrView(fromEditedText ? 'original' : 'translated');
+
+      // Render target-language-only card strictly 1-to-1 line by line
+      const card = el('article', 'surface result-surface');
+      const header = el('div', 'trans-header');
+      header.appendChild(
+        el('span', 'card-eyebrow', targetLang === 'zh' ? '中文译文' : '英文译文')
+      );
+      const editToggleBtn = el('button', 'text-btn', '编辑原文');
+      editToggleBtn.type = 'button';
+      editToggleBtn.addEventListener('click', () => {
+        const show = els.ocrTextCard.classList.contains('hidden');
+        els.ocrTextCard.classList.toggle('hidden', !show);
+        if (show) {
+          autoResize(els.ocrExtractedInput);
+          els.ocrExtractedInput.focus();
+        }
+      });
+      header.appendChild(editToggleBtn);
+      card.appendChild(header);
+
+      const listEl = el('div', 'ocr-target-lines');
+      const copyLines = [];
+      items.forEach((item) => {
+        copyLines.push(item.translated);
+        const row = el('div', 'ocr-target-line', item.translated);
+        listEl.appendChild(row);
+      });
+      card.appendChild(listEl);
+
+      const fullTargetText = copyLines.join('\n');
+      const footer = el('div', 'trans-footer');
+      const actions = el('div', 'trans-actions');
+
+      const copyBtn = el('button', 'tool-btn');
+      copyBtn.type = 'button';
+      copyBtn.append(makeSvgIcon('copy', 15), el('span', '', '复制'));
+      copyBtn.addEventListener('click', () => copyText(fullTargetText, copyBtn));
+      actions.appendChild(copyBtn);
+
+      const speakBtn = el('button', 'tool-btn');
+      speakBtn.type = 'button';
+      speakBtn.append(makeSvgIcon('speaker', 15), el('span', '', '朗读'));
+      speakBtn.addEventListener('click', () =>
+        playSpeech(fullTargetText, { lang: targetLang, btn: speakBtn })
+      );
+      actions.appendChild(speakBtn);
+
+      footer.appendChild(actions);
+      card.appendChild(footer);
+
+      els.ocrResultContainer.replaceChildren(card);
     } catch (err) {
       if (reqId !== currentOcrRequestId) return;
-      renderError(els.ocrResultContainer, err.message, () => runOcrTranslate(text));
+      renderError(els.ocrResultContainer, err.message, () =>
+        renderOcrTargetOnly(cleanLines, { fromEditedText })
+      );
     }
   }
 
@@ -701,6 +785,11 @@
     state.imageFile = file;
     state.imageRotation = 0;
     state.imageEnhance = false;
+    state.ocrView = 'translated';
+    state.ocrLines = [];
+    state.ocrBaseCanvas = null;
+    state.ocrOrigDataUrl = '';
+    state.ocrTransDataUrl = '';
     els.enhanceImgBtn.setAttribute('aria-pressed', 'false');
     switchMode('image');
     els.dropZone.classList.add('hidden');
@@ -738,9 +827,12 @@
       });
 
       if (myRunId !== ocrRunId) return;
-      els.ocrPreviewImg.src = canvas.toDataURL('image/jpeg', 0.88);
+      state.ocrBaseCanvas = canvas;
+      state.ocrOrigDataUrl = canvas.toDataURL('image/jpeg', 0.88);
+      state.ocrTransDataUrl = '';
+      els.ocrPreviewImg.src = state.ocrOrigDataUrl;
 
-      const extracted = await window.PureOCR.recognizeCanvas(
+      const { text, lines } = await window.PureOCR.recognizeLines(
         canvas,
         state.ocrLang,
         ({ status, progress }) => {
@@ -752,22 +844,22 @@
       if (state.ocrQueued) return;
       setOcrProgress('', 100, false);
 
-      if (!extracted) {
-        els.ocrTextCard.classList.remove('hidden');
+      if (!lines || lines.length === 0) {
+        state.ocrLines = [];
         els.ocrExtractedInput.value = '';
-        autoResize(els.ocrExtractedInput);
+        els.ocrTextCard.classList.add('hidden');
         renderError(
           els.ocrResultContainer,
-          '未能识别到清晰文字，可尝试点击「旋转」「增强」或切换识别语言后重试。'
+          '未能识别到清晰文字，可尝试点击「旋转」「增强」或切换识别模式后重试。'
         );
         return;
       }
 
-      const formatted = window.PureOCR.smartUnwrapLines(extracted) || extracted;
-      els.ocrTextCard.classList.remove('hidden');
-      els.ocrExtractedInput.value = formatted;
-      autoResize(els.ocrExtractedInput);
-      await runOcrTranslate(formatted);
+      state.ocrLines = lines;
+      els.ocrExtractedInput.value = text;
+      // Keep source edit card hidden by default so only target language is shown
+      els.ocrTextCard.classList.add('hidden');
+      await renderOcrTargetOnly(lines);
     } catch (err) {
       if (state.ocrQueued) return;
       console.error('OCR failed:', err);
@@ -1011,18 +1103,14 @@
     processCurrentImage();
   });
 
+  els.viewTranslatedBtn.addEventListener('click', () => setOcrView('translated'));
+  els.viewOriginalBtn.addEventListener('click', () => setOcrView('original'));
   els.reOcrBtn.addEventListener('click', () => processCurrentImage());
   els.replaceImgBtn.addEventListener('click', () => els.fileInput.click());
   els.ocrExtractedInput.addEventListener('input', () => autoResize(els.ocrExtractedInput));
 
-  els.unwrapOcrBtn.addEventListener('click', () => {
-    const cur = els.ocrExtractedInput.value;
-    if (!cur.trim()) return;
-    const unwrapped = window.PureOCR.smartUnwrapLines(cur);
-    els.ocrExtractedInput.value = unwrapped;
-    autoResize(els.ocrExtractedInput);
-    showToast('已合并段落换行');
-    runOcrTranslate(unwrapped);
+  els.hideOcrBtn.addEventListener('click', () => {
+    els.ocrTextCard.classList.add('hidden');
   });
 
   els.copyOcrBtn.addEventListener('click', () => {
@@ -1030,7 +1118,14 @@
   });
 
   els.translateOcrBtn.addEventListener('click', () => {
-    runOcrTranslate(els.ocrExtractedInput.value.trim());
+    const editedLines = els.ocrExtractedInput.value
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((text) => ({ text, bbox: null }));
+    state.ocrLines = editedLines;
+    els.ocrTextCard.classList.add('hidden');
+    renderOcrTargetOnly(editedLines, { fromEditedText: true });
   });
 
   // Live offline dictionary status pill & slim progress bar
